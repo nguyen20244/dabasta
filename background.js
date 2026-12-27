@@ -5,7 +5,7 @@ let debate = null; // {running, stopRequested, round, totalRounds, log:[]}
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
-chrome.tabs.onRemoved.addListener(tabId => participants.delete(tabId));
+chrome.tabs.onRemoved.addListener(tabId => { participants.delete(tabId); shared.delete(tabId); publishTabs(); broadcast(); });
 
 function broadcast() {
   chrome.runtime.sendMessage({ type: "STATE", state: snapshot() }).catch(() => {});
@@ -13,7 +13,8 @@ function broadcast() {
 
 function snapshot() {
   return {
-    participants: [...participants.entries()].map(([tabId, p]) => ({ tabId, ...p })),
+    participants: [...participants.entries()].map(([tabId, p]) => ({ tabId, ...p, shared:shared.has(tabId) })).concat([...remote.values()]),
+    bridgeStatus,
     debate: debate ? { running: debate.running, round: debate.round, totalRounds: debate.totalRounds, log: debate.log } : null
   };
 }
@@ -25,6 +26,7 @@ function log(line) {
 }
 
 async function sendToTab(tabId, msg) {
+  if (typeof tabId === "string") return sendRemote(tabId, msg);
   try {
     return await chrome.tabs.sendMessage(tabId, msg);
   } catch (_) {
@@ -52,7 +54,7 @@ function wrapMessage({ fromSite, role, round, totalRounds, text }) {
 }
 
 async function relayOnce({ fromTabId, toTabId, role, autoSend, round = 1, totalRounds = 1 }) {
-  const from = participants.get(fromTabId);
+  const from = participants.get(fromTabId) || remote.get(fromTabId);
   const extracted = await sendToTab(fromTabId, { type: "EXTRACT" });
   if (!extracted.ok) throw new Error(extracted.error);
   const wrapped = wrapMessage({ fromSite: from ? from.site : "AI kia", role, round, totalRounds, text: extracted.text });
@@ -78,7 +80,7 @@ async function runDebate({ tabIds, roles, topic, totalRounds }) {
         if (debate.stopRequested) { log("Bạn đã bấm dừng. Thảo luận kết thúc tại đây."); return; }
         debate.round = round;
         const currentTab = tabIds[currentIdx];
-        const site = (participants.get(currentTab) || {}).site || "AI";
+        const site = (participants.get(currentTab) || remote.get(currentTab) || {}).site || "AI";
         log(`Vòng ${round}/${totalRounds}: đang chờ ${site} trả lời xong...`);
         const done = await sendToTab(currentTab, { type: "WAIT_DONE", baselineHash });
         if (!done.ok) throw new Error(done.error);
@@ -104,7 +106,7 @@ async function runDebate({ tabIds, roles, topic, totalRounds }) {
         currentIdx = nextIdx;
       }
     }
-    log("Hoàn thành " + totalRounds + " vòng. Mở tab AI cuối để xem kết luận, hoặc xuất transcript trong panel.");
+    log("Hoàn thành " + totalRounds + " vòng. Mở tab AI cuối để xem kết luận, hoặc xuất nhật ký trong panel.");
   } catch (err) {
     log("Dừng vì lỗi: " + String(err.message || err));
   } finally {
@@ -123,6 +125,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         broadcast();
         sendResponse({ ok: true });
+      } else if (msg.type === "CONNECT" || msg.type === "DISCONNECT") {
+        if (msg.type === "CONNECT") connect(msg.code, msg.ids);
+        else disconnect();
+        sendResponse({ok:true});
       } else if (msg.type === "GET_STATE") {
         // Ping lại các tab đã biết để cập nhật trạng thái ô nhập/câu trả lời
         for (const tabId of [...participants.keys()]) {
@@ -140,6 +146,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else if (msg.type === "START_DEBATE") {
         if (debate && debate.running) throw new Error("Thảo luận đang chạy rồi.");
         if (!msg.tabIds || msg.tabIds.length < 2) throw new Error("Cần ít nhất 2 tab AI để thảo luận.");
+        if (!Number.isInteger(msg.totalRounds) || msg.totalRounds < 1 || msg.totalRounds > 10) throw new Error("Số vòng không hợp lệ.");
         if (!msg.topic || !msg.topic.trim()) throw new Error("Hãy nhập chủ đề/câu hỏi mở đầu.");
         runDebate(msg); // chạy nền, tiến độ báo qua STATE
         sendResponse({ ok: true });
@@ -159,4 +166,97 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
   })();
   return true;
+});
+
+// Only explicitly shared local tabs accept requests from paired browsers.
+let socket, heartbeat, bridgeStatus = "Chưa kết nối";
+const shared = new Set(), remote = new Map(), pending = new Map();
+function publishTabs() {
+  if (socket?.readyState !== WebSocket.OPEN || bridgeStatus !== "Đã kết nối") return;
+  const tabs = [...shared].filter(id => participants.has(id)).map(id => {
+    const {site, hasInput, hasAnswer} = participants.get(id);
+    return {id, site, hasInput, hasAnswer};
+  });
+  socket.send(JSON.stringify({tabs}));
+}
+function disconnect(status = "Chưa kết nối") {
+  clearInterval(heartbeat);
+  heartbeat = null;
+  socket?.close();
+  socket = null;
+  bridgeStatus = status;
+  shared.clear();
+  remote.clear();
+  for (const item of pending.values()) item.finish({ok:false, error:"Đã ngắt kết nối."});
+  broadcast();
+}
+function connect(code, ids) {
+  if (!code.trim()) throw new Error("Nhập mã từ relay.py.");
+  disconnect();
+  ids.filter(id => participants.has(id)).forEach(id => shared.add(id));
+  const ws = socket = new WebSocket("ws://127.0.0.1:8767");
+  bridgeStatus = "Đang kết nối…";
+  broadcast();
+  ws.onopen = () => { if (socket === ws) ws.send(code.trim()); };
+  ws.onclose = () => {
+    if (socket === ws) disconnect("Mất kết nối · kiểm tra mã và relay.py");
+  };
+  ws.onmessage = async event => {
+    if (socket !== ws) return;
+    const m = JSON.parse(event.data);
+    if (m.peers && !m.source) {
+      if (!heartbeat) {
+        bridgeStatus = "Đã kết nối";
+        publishTabs();
+        heartbeat = setInterval(publishTabs, 20000);
+      }
+      remote.clear();
+      for (const [peer, tabs] of Object.entries(m.peers)) {
+        if (peer === m.me) continue;
+        for (const t of tabs) {
+          const tabId = peer + ":" + t.id;
+          remote.set(tabId, {tabId, site:t.site, title:"Trình duyệt " + peer.slice(0,4),
+            hasInput:t.hasInput, hasAnswer:t.hasAnswer});
+        }
+      }
+      broadcast();
+    } else if (m.reply) {
+      const item = pending.get(m.reply);
+      if (item?.peer === m.source) item.finish(m.result);
+    } else if (m.request) {
+      let result = {ok:false, error:"Tab chưa được chia sẻ hoặc đang bận."};
+      if (shared.has(m.id) && !debate?.running &&
+          ["EXTRACT","FILL_SEND","WAIT_DONE"].includes(m.msg?.type)) {
+        try { result = await sendToTab(m.id, m.msg); }
+        catch (e) { result = {ok:false,error:e.message}; }
+      }
+      if (socket === ws && ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({to:m.source, reply:m.request, result}));
+    }
+  };
+}
+function sendRemote(tabId, msg) {
+  if (!remote.has(tabId) || socket?.readyState !== WebSocket.OPEN)
+    throw new Error("Tab từ xa đã ngắt kết nối.");
+  const [peer, id] = tabId.split(":");
+  const request = crypto.randomUUID();
+  return new Promise(resolve => {
+    const finish = result => {
+      clearTimeout(timer);
+      pending.delete(request);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ok:false,error:"Tab từ xa không phản hồi."}),
+      msg.type === "WAIT_DONE" ? 315000 : 15000);
+    pending.set(request, {peer, finish});
+    socket.send(JSON.stringify({to:peer, request, id:Number(id), msg}));
+  });
+}
+
+// A new document must be shared explicitly again.
+chrome.tabs.onUpdated?.addListener((id, change) => {
+  if (change.status === "loading" && shared.delete(id)) {
+    publishTabs();
+    broadcast();
+  }
 });

@@ -2,14 +2,32 @@
 const $ = id => document.getElementById(id);
 let state = { participants: [], debate: null };
 
+function tabKey(value) {
+  return value.includes(":") ? value : Number(value);
+}
+function chosenTabs() {
+  return Array.from(document.querySelectorAll("#participants input:checked"), el => tabKey(el.value));
+}
+$("connect").onclick = () => {
+  const code = $("code").value;
+  $("code").value = "";
+  act(chrome.runtime.sendMessage({type:"CONNECT",code,ids:chosenTabs().filter(Number.isInteger)}));
+};
+$("disconnect").onclick = () => act(chrome.runtime.sendMessage({type:"DISCONNECT"}));
+
 function render() {
+  $("status").textContent = state.bridgeStatus;
+  $("connect").disabled = ["Đã kết nối","Đang kết nối…"].includes(state.bridgeStatus);
+  $("progress").textContent = state.debate?.running ? "Vòng " + state.debate.round + "/" + state.debate.totalRounds : "";
   const box = $("participants");
+  const running = !!state.debate?.running;
+  const selected = new Set([...box.querySelectorAll("input:checked")].map(el => el.value));
   if (!state.participants.length) {
     box.innerHTML = '<p class="empty">Chưa thấy tab AI nào. Mở trang AI (ChatGPT / Gemini / Claude / AI Gachon) trong trình duyệt này rồi bấm Làm mới.</p>';
   } else {
     box.innerHTML = state.participants.map(p => `
       <div class="card">
-        <b>${escapeHtml(p.site)}</b>
+        <label><input type="checkbox" value="${p.tabId}" ${selected.has(String(p.tabId)) ? "checked" : ""} ${running ? "disabled" : ""}> ${escapeHtml(p.site)} · ${typeof p.tabId === "string" ? "Từ xa " + p.tabId.slice(0,4) + "/" + p.tabId.split(":")[1] : "Tab " + p.tabId + (p.shared ? " · Đang chia sẻ" : "")}</label>
         <small>${escapeHtml(p.title || p.url || "")}</small><br>
         <span class="${p.hasInput ? "ok" : "warn"}">${p.hasInput ? "✓ thấy ô nhập" : "⚠ chưa thấy ô nhập"}</span>
         ·
@@ -17,15 +35,17 @@ function render() {
       </div>`).join("");
   }
   const options = state.participants.map(p =>
-    `<option value="${p.tabId}">${escapeHtml(p.site)} — ${escapeHtml((p.title || "").slice(0, 40))}</option>`).join("");
+    `<option value="${p.tabId}">${escapeHtml(p.site)} · ${typeof p.tabId === "string" ? "Từ xa " + p.tabId.slice(0,4) + "/" + p.tabId.split(":")[1] : "Tab " + p.tabId + (p.shared ? " · Đang chia sẻ" : "")} — ${escapeHtml((p.title || "").slice(0, 40))}</option>`).join("");
   const keepFrom = $("fromTab").value, keepTo = $("toTab").value;
   $("fromTab").innerHTML = options;
   $("toTab").innerHTML = options;
-  if (keepFrom) $("fromTab").value = keepFrom;
-  if (keepTo) $("toTab").value = keepTo;
-  else if (state.participants.length > 1) $("toTab").selectedIndex = 1;
+  const exists = id => state.participants.some(p => String(p.tabId) === id);
+  if (exists(keepFrom)) $("fromTab").value = keepFrom;
+  if (exists(keepTo)) $("toTab").value = keepTo;
+  if ($("fromTab").value === $("toTab").value && state.participants.length > 1) {
+    $("toTab").selectedIndex = $("fromTab").selectedIndex === 0 ? 1 : 0;
+  }
 
-  const running = !!(state.debate && state.debate.running);
   $("startDebate").disabled = running;
   $("stopDebate").disabled = !running;
   $("relayOnce").disabled = running;
@@ -53,8 +73,8 @@ async function act(promise) {
 $("refresh").addEventListener("click", refresh);
 
 $("relayOnce").addEventListener("click", () => {
-  const fromTabId = Number($("fromTab").value);
-  const toTabId = Number($("toTab").value);
+  const fromTabId = tabKey($("fromTab").value);
+  const toTabId = tabKey($("toTab").value);
   if (!fromTabId || !toTabId) return alert("Cần ít nhất 2 tab AI đã nhận diện.");
   if (fromTabId === toTabId) return alert("AI nguồn và AI đích đang trùng một tab.");
   act(chrome.runtime.sendMessage({
@@ -64,9 +84,10 @@ $("relayOnce").addEventListener("click", () => {
 });
 
 $("startDebate").addEventListener("click", () => {
-  const tabIds = state.participants.map(p => p.tabId);
-  if (tabIds.length < 2) return alert("Cần ít nhất 2 tab AI đã nhận diện trong cùng trình duyệt.");
-  const rounds = Math.min(10, Math.max(1, Number($("rounds").value) || 3));
+  const tabIds = chosenTabs();
+  if (tabIds.length < 2) return alert("Hãy tích chọn ít nhất 2 tab AI trong danh sách.");
+  const rounds = Number($("rounds").value);
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) return alert("Số vòng phải là số nguyên từ 1 đến 10.");
   // Vai luân phiên: AI đầu builder, các AI sau critic; vòng cuối vẫn critic, bạn chuyển tay lượt judge nếu muốn chốt.
   const roles = tabIds.map((_, i) => (i === 0 ? "builder" : "critic"));
   act(chrome.runtime.sendMessage({

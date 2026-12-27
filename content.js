@@ -20,7 +20,7 @@
       input: ["rich-textarea .ql-editor", "div.ql-editor[contenteditable='true']", "div[contenteditable='true']"],
       send: ["button.send-button", "button[aria-label*='Send' i]", "button[aria-label*='Gửi' i]"],
       stop: ["button[aria-label*='Stop' i]", "button[aria-label*='Dừng' i]"],
-      answer: ["message-content .markdown", ".model-response-text", "message-content"]
+      answer: ["model-response message-content", "message-content .markdown", ".model-response-text", "message-content"]
     },
     {
       name: "Claude",
@@ -28,7 +28,7 @@
       input: ["div.ProseMirror[contenteditable='true']", "div[contenteditable='true']"],
       send: ["button[aria-label*='Send' i]"],
       stop: ["button[aria-label*='Stop' i]"],
-      answer: ["[data-is-streaming] .font-claude-message", ".font-claude-message", "[data-testid='assistant-message']"]
+      answer: ["[data-is-streaming] .font-claude-response", ".font-claude-response", "[data-is-streaming] .font-claude-message", ".font-claude-message", "[data-testid='assistant-message']"]
     },
     {
       name: "AI Gachon",

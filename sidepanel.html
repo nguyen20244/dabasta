@@ -24,17 +24,56 @@
   .check input { margin-top: 3px; }
   #log { background: #0f172a; color: #dbeafe; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; max-height: 260px; overflow: auto; }
   .empty { color: #888; font-size: 13px; }
+
+  * {box-sizing:border-box;accent-color:#5742ce}
+  body {margin:0;padding:14px;background:#f4f5fb;color:#20243c}
+  header,.row,h3 {display:flex;align-items:center;gap:10px}
+  header {padding:6px 2px 16px}
+  header span {background:linear-gradient(135deg,#7565fa,#4331b4);color:white;font-size:26px;width:44px;text-align:center;border-radius:14px;line-height:44px}
+  header small,.hint {color:#606983}
+  h2 {margin:0;font-size:18px;letter-spacing:-.4px}
+  section,details {background:white;border:1px solid #e3e6f2;border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 3px 8px #27346106}
+  h3,summary {font-size:14px;text-transform:none;letter-spacing:0;font-weight:700;color:#242942;margin:0 0 10px;justify-content:space-between}
+  summary {cursor:pointer;margin:0}
+  details[open] summary {margin-bottom:12px}
+  .card {border-color:#e1e4f0;font-size:12px;overflow-wrap:anywhere}
+  .card:last-child {margin-bottom:0}
+  .card label {cursor:pointer;margin:0;display:flex;align-items:center;gap:6px;font-size:14px}
+  .card:has(:checked) {border-color:#8074eb;background:#f5f4ff}
+  .card small {display:inline-block;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:12px}
+  button {background:#5542ce;border-radius:10px;padding:11px 8px}
+  button.secondary {background:#eff0fb;color:#4637ad}
+  button:hover:enabled {filter:brightness(.94)}
+  #refresh {width:auto;margin:0;font-size:12px;padding:6px 10px}
+  #status,#progress {font-size:12px;color:#5846bf}
+  #stopDebate:disabled,#startDebate:disabled {display:none}
+  select,input[type=password],input[type=number],textarea {font:inherit;width:100%;border:1px solid #d8ddeb;border-radius:10px;padding:10px;background:#fafbff;color:inherit}
+  :focus-visible {outline:2px solid #7665de;outline-offset:2px}
+  textarea {resize:vertical;min-height:96px}
+  #log {overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-  <h2>AI Debate Relay</h2>
-  <p class="hint">Mở 2 tab AI trở lên trong <b>cùng một trình duyệt</b> (vd Gemini + ChatGPT), đăng nhập sẵn, rồi dùng panel này. Mặc định bán tự động: tool điền sẵn, bạn bấm gửi.</p>
+  <header><span>⇄</span><div><h2>AI Debate Relay</h2><small>Không gian thảo luận · 0.2</small></div></header>
+  <section><h3>Thành viên <button id="refresh" class="secondary">Làm mới</button></h3>
+  <div id="participants"></div></section>
+  <details><summary>Liên kết trình duyệt · <span id="status"></span></summary>
+    <p class="hint">Chạy relay.py trên máy này. Tích chọn các tab cục bộ ở trên trước khi kết nối để cho phép trình duyệt có cùng mã đọc và gửi tin qua các tab đó. Để trống lựa chọn nếu chỉ điều khiển.</p>
+    <input type="password" id="code" placeholder="Mã ghép nối từ relay.py" aria-label="Mã ghép nối">
+    <div class="row"><button id="connect">Kết nối</button><button class="secondary" id="disconnect">Ngắt kết nối</button></div>
+    <p class="hint">Để đổi tab chia sẻ, ngắt kết nối rồi ghép lại.</p>
+  </details>
+  <section><h3>Thảo luận tự động <span id="progress"></span></h3>
+  <p class="hint">Chọn từ 2 tab. Mỗi vòng, các AI tự gửi lần lượt theo thứ tự trên.</p>
+  <label for="topic">Chủ đề</label>
+  <textarea id="topic" placeholder="Nhập câu hỏi để AI đầu tiên mở cuộc thảo luận…"></textarea>
+  <label>Số vòng (1–10)</label>
+  <input type="number" id="rounds" min="1" max="10" value="3">
+  <button id="startDebate">Bắt đầu thảo luận tự động</button>
+  <button class="danger" id="stopDebate" disabled>Dừng thảo luận</button>
 
-  <h3>Tab AI đã nhận diện</h3>
-  <div id="participants"><p class="empty">Chưa thấy tab AI nào. Mở trang AI rồi bấm Làm mới.</p></div>
-  <button class="secondary" id="refresh">Làm mới danh sách</button>
-
-  <h3>Chuyển tay một lượt</h3>
+  </section>
+  <details><summary>Chuyển tay một lượt</summary>
   <label>Từ AI</label>
   <select id="fromTab"></select>
   <label>Sang AI</label>
@@ -48,16 +87,8 @@
   <label class="check"><input type="checkbox" id="autoSend"> Tự bấm gửi luôn (tắt = chỉ điền sẵn để bạn kiểm tra)</label>
   <button id="relayOnce">Chuyển câu trả lời cuối sang →</button>
 
-  <h3>Thảo luận tự động nhiều vòng</h3>
-  <p class="hint">Thứ tự luân phiên theo danh sách tab ở trên (từ trên xuống). 1 vòng = mỗi AI nói 1 lượt.</p>
-  <label>Chủ đề / câu hỏi mở đầu (gửi cho AI đầu tiên)</label>
-  <textarea id="topic" placeholder="Vd: Thiết kế tool đồng bộ chuột 3 trình duyệt. Hãy đề xuất kiến trúc, AI kia sẽ phản biện."></textarea>
-  <label>Số vòng (1–10)</label>
-  <input type="number" id="rounds" min="1" max="10" value="3">
-  <button id="startDebate">Bắt đầu thảo luận tự động</button>
-  <button class="danger" id="stopDebate" disabled>Dừng thảo luận</button>
-
-  <h3>Trang AI lạ / nhận diện sai</h3>
+  </details>
+  <details><summary>Tuỳ chỉnh nhận diện</summary>
   <p class="hint">Mở tab AI đó lên trước, rồi bấm nút dưới và click vào đúng phần tử trên trang. Lựa chọn được lưu theo tên miền.</p>
   <div class="row">
     <button class="secondary" data-pick="input">Chọn ô nhập</button>
@@ -65,13 +96,13 @@
     <button class="secondary" data-pick="answer">Chọn vùng trả lời</button>
   </div>
 
-  <h3>Nhật ký</h3>
+  </details><section><h3>Nhật ký</h3>
   <div id="log">Chưa có hoạt động.</div>
   <div class="row">
-    <button class="secondary" id="exportLog">Xuất transcript (.md)</button>
+    <button class="secondary" id="exportLog">Xuất nhật ký (.md)</button>
     <button class="secondary" id="clearLog">Xoá nhật ký</button>
   </div>
 
-  <script src="sidepanel.js"></script>
+  </section><script src="sidepanel.js"></script>
 </body>
 </html>
