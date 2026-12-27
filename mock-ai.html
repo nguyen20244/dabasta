@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>Mock AI (trang test)</title></head>
+<body>
+<h1>Mock AI — mở 2 tab trang này để test relay không cần đăng nhập</h1>
+<div id="chat"><div class="assistant-message">Xin chào, tôi là AI giả lập. Gửi gì đó cho tôi.</div></div>
+<textarea id="box" rows="4" cols="70" placeholder="Nhập tin nhắn..."></textarea>
+<button type="submit" id="send">Send</button>
+<script>
+document.getElementById('send').onclick = () => {
+  const box = document.getElementById('box');
+  const text = box.value.trim(); if (!text) return;
+  box.value = '';
+  const reply = document.createElement('div');
+  reply.className = 'assistant-message';
+  reply.textContent = 'Đang nghĩ...';
+  document.getElementById('chat').appendChild(reply);
+  setTimeout(() => {
+    reply.textContent = 'Phản hồi giả lập cho: "' + text.slice(0, 120) + '" — điểm yếu là chưa có bằng chứng. [KẾT LUẬN] Cần test thật.';
+  }, 1200);
+};
+</script>
+</body></html>

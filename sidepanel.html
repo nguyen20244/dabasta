@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>AI Debate Relay</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 14px; color: #1a1a1a; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  h3 { font-size: 13px; margin: 18px 0 6px; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+  .hint { color: #666; font-size: 12.5px; margin: 0 0 10px; }
+  .card { border: 1px solid #ddd; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .card b { display: block; }
+  .card small { color: #666; word-break: break-all; }
+  .ok { color: #15803d; } .warn { color: #b45309; }
+  label { display: block; margin: 8px 0 4px; font-weight: 600; font-size: 13px; }
+  select, textarea, input[type=number] { width: 100%; box-sizing: border-box; padding: 7px; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+  button { padding: 9px 12px; border: 0; border-radius: 8px; background: #111; color: #fff; font: inherit; font-weight: 600; cursor: pointer; width: 100%; margin-top: 10px; }
+  button.secondary { background: #eee; color: #111; }
+  button.danger { background: #b91c1c; }
+  button:disabled { opacity: .45; cursor: default; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+  .check input { margin-top: 3px; }
+  #log { background: #0f172a; color: #dbeafe; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+  .empty { color: #888; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h2>AI Debate Relay</h2>
+  <p class="hint">Mở 2 tab AI trở lên trong <b>cùng một trình duyệt</b> (vd Gemini + ChatGPT), đăng nhập sẵn, rồi dùng panel này. Mặc định bán tự động: tool điền sẵn, bạn bấm gửi.</p>
+
+  <h3>Tab AI đã nhận diện</h3>
+  <div id="participants"><p class="empty">Chưa thấy tab AI nào. Mở trang AI rồi bấm Làm mới.</p></div>
+  <button class="secondary" id="refresh">Làm mới danh sách</button>
+
+  <h3>Chuyển tay một lượt</h3>
+  <label>Từ AI</label>
+  <select id="fromTab"></select>
+  <label>Sang AI</label>
+  <select id="toTab"></select>
+  <label>Vai của AI nhận</label>
+  <select id="role">
+    <option value="critic">Phản biện (critic)</option>
+    <option value="builder">Sửa thiết kế (builder)</option>
+    <option value="judge">Trọng tài chốt (judge)</option>
+  </select>
+  <label class="check"><input type="checkbox" id="autoSend"> Tự bấm gửi luôn (tắt = chỉ điền sẵn để bạn kiểm tra)</label>
+  <button id="relayOnce">Chuyển câu trả lời cuối sang →</button>
+
+  <h3>Thảo luận tự động nhiều vòng</h3>
+  <p class="hint">Thứ tự luân phiên theo danh sách tab ở trên (từ trên xuống). 1 vòng = mỗi AI nói 1 lượt.</p>
+  <label>Chủ đề / câu hỏi mở đầu (gửi cho AI đầu tiên)</label>
+  <textarea id="topic" placeholder="Vd: Thiết kế tool đồng bộ chuột 3 trình duyệt. Hãy đề xuất kiến trúc, AI kia sẽ phản biện."></textarea>
+  <label>Số vòng (1–10)</label>
+  <input type="number" id="rounds" min="1" max="10" value="3">
+  <button id="startDebate">Bắt đầu thảo luận tự động</button>
+  <button class="danger" id="stopDebate" disabled>Dừng thảo luận</button>
+
+  <h3>Trang AI lạ / nhận diện sai</h3>
+  <p class="hint">Mở tab AI đó lên trước, rồi bấm nút dưới và click vào đúng phần tử trên trang. Lựa chọn được lưu theo tên miền.</p>
+  <div class="row">
+    <button class="secondary" data-pick="input">Chọn ô nhập</button>
+    <button class="secondary" data-pick="send">Chọn nút gửi</button>
+    <button class="secondary" data-pick="answer">Chọn vùng trả lời</button>
+  </div>
+
+  <h3>Nhật ký</h3>
+  <div id="log">Chưa có hoạt động.</div>
+  <div class="row">
+    <button class="secondary" id="exportLog">Xuất transcript (.md)</button>
+    <button class="secondary" id="clearLog">Xoá nhật ký</button>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
