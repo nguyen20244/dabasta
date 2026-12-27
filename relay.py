@@ -32,7 +32,11 @@ async def handle(ws):
         await update()
         async for raw in ws:
             msg = json.loads(raw)
+            if not isinstance(msg, dict):
+                continue
             if "tabs" in msg:
+                if not isinstance(msg["tabs"], list) or len(msg["tabs"]) > 20:
+                    continue
                 clients[key] = (ws, msg["tabs"])
                 await update()
             elif msg.get("to") in clients:
@@ -49,7 +53,7 @@ async def handle(ws):
 
 
 async def main():
-    async with serve(handle, "127.0.0.1", 8767,
+    async with serve(handle, "127.0.0.1", 8767, max_size=256 * 1024,
                      origins=[re.compile(r"chrome-extension://[a-p]{32}")]):
         print("Mã ghép nối:", code, flush=True)
         await asyncio.Future()

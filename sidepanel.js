@@ -15,6 +15,14 @@ $("connect").onclick = () => {
 };
 $("disconnect").onclick = () => act(chrome.runtime.sendMessage({type:"DISCONNECT"}));
 
+function tabLabel(p) {
+  if (typeof p.tabId === "string") {
+    const [peer, id] = p.tabId.split(":");
+    return "Từ xa " + peer.slice(0, 4) + "/" + id;
+  }
+  return "Tab " + p.tabId + (p.shared ? " · Đang chia sẻ" : "");
+}
+
 function render() {
   $("status").textContent = state.bridgeStatus;
   $("connect").disabled = ["Đã kết nối","Đang kết nối…"].includes(state.bridgeStatus);
@@ -27,7 +35,7 @@ function render() {
   } else {
     box.innerHTML = state.participants.map(p => `
       <div class="card">
-        <label><input type="checkbox" value="${p.tabId}" ${selected.has(String(p.tabId)) ? "checked" : ""} ${running ? "disabled" : ""}> ${escapeHtml(p.site)} · ${typeof p.tabId === "string" ? "Từ xa " + p.tabId.slice(0,4) + "/" + p.tabId.split(":")[1] : "Tab " + p.tabId + (p.shared ? " · Đang chia sẻ" : "")}</label>
+        <label><input type="checkbox" value="${escapeHtml(p.tabId)}" ${selected.has(String(p.tabId)) ? "checked" : ""} ${running ? "disabled" : ""}> ${escapeHtml(p.site)} · ${escapeHtml(tabLabel(p))}</label>
         <small>${escapeHtml(p.title || p.url || "")}</small><br>
         <span class="${p.hasInput ? "ok" : "warn"}">${p.hasInput ? "✓ thấy ô nhập" : "⚠ chưa thấy ô nhập"}</span>
         ·
@@ -35,7 +43,7 @@ function render() {
       </div>`).join("");
   }
   const options = state.participants.map(p =>
-    `<option value="${p.tabId}">${escapeHtml(p.site)} · ${typeof p.tabId === "string" ? "Từ xa " + p.tabId.slice(0,4) + "/" + p.tabId.split(":")[1] : "Tab " + p.tabId + (p.shared ? " · Đang chia sẻ" : "")} — ${escapeHtml((p.title || "").slice(0, 40))}</option>`).join("");
+    `<option value="${escapeHtml(p.tabId)}">${escapeHtml(p.site)} · ${escapeHtml(tabLabel(p))} — ${escapeHtml((p.title || "").slice(0, 40))}</option>`).join("");
   const keepFrom = $("fromTab").value, keepTo = $("toTab").value;
   $("fromTab").innerHTML = options;
   $("toTab").innerHTML = options;
@@ -77,6 +85,7 @@ $("relayOnce").addEventListener("click", () => {
   const toTabId = tabKey($("toTab").value);
   if (!fromTabId || !toTabId) return alert("Cần ít nhất 2 tab AI đã nhận diện.");
   if (fromTabId === toTabId) return alert("AI nguồn và AI đích đang trùng một tab.");
+  if ($("autoSend").checked && !confirm("Nội dung sẽ được điền và GỬI NGAY vào tab đích. Tiếp tục?")) return;
   act(chrome.runtime.sendMessage({
     type: "RELAY_ONCE", fromTabId, toTabId,
     role: $("role").value, autoSend: $("autoSend").checked
@@ -90,6 +99,7 @@ $("startDebate").addEventListener("click", () => {
   if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) return alert("Số vòng phải là số nguyên từ 1 đến 10.");
   // Vai luân phiên: AI đầu builder, các AI sau critic; vòng cuối vẫn critic, bạn chuyển tay lượt judge nếu muốn chốt.
   const roles = tabIds.map((_, i) => (i === 0 ? "builder" : "critic"));
+  if (!confirm(`Tool sẽ tự gửi tối đa ${rounds * tabIds.length} tin nhắn vào ${tabIds.length} tab AI mà không hỏi lại từng lượt. Tiếp tục?`)) return;
   act(chrome.runtime.sendMessage({
     type: "START_DEBATE", tabIds, roles,
     topic: $("topic").value, totalRounds: rounds
