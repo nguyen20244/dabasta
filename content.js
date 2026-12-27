@@ -181,6 +181,35 @@
     return parts.join(" > ");
   }
 
+  // pick-helpers:start
+  // Người dùng hay click trúng icon/đoạn chữ con: leo lên đúng phần tử điều khiển.
+  function controlFor(kind, el) {
+    const query = kind === "send"
+      ? "button, [role='button'], input[type='submit']"
+      : "textarea, input, [contenteditable='true'], [contenteditable='']";
+    return el.closest(query) || el;
+  }
+
+  // Selector vùng trả lời phải khớp cả các câu trả lời SAU NÀY,
+  // nên không được dùng id hay :nth-of-type của riêng một tin nhắn.
+  function answerSelectorFor(el) {
+    const chain = [];
+    for (let n = el; n && n.tagName !== "BODY" && n.tagName !== "HTML"; n = n.parentElement) chain.push(n);
+    for (const n of chain) {
+      const role = n.getAttribute("data-message-author-role");
+      if (role) return role === "user" ? null : `[data-message-author-role="${CSS.escape(role)}"]`;
+    }
+    const hint = /(assistant|answer|response|reply|markdown|(^|[-_])bot([-_]|$))/i;
+    for (const n of chain) {
+      const testid = n.getAttribute("data-testid");
+      if (testid && hint.test(testid) && !/\d/.test(testid)) return `[data-testid="${CSS.escape(testid)}"]`;
+      const cls = [...n.classList].find(c => hint.test(c) && !/\d/.test(c) && !/^(ng-|css-)/.test(c));
+      if (cls) return `${n.tagName.toLowerCase()}.${CSS.escape(cls)}`;
+    }
+    return null;
+  }
+  // pick-helpers:end
+
   function pick(kind) {
     return new Promise(resolve => {
       const banner = document.createElement("div");
@@ -202,8 +231,9 @@
       };
       const onClick = async e => {
         e.preventDefault(); e.stopPropagation();
-        const sel = selectorFor(e.target);
+        const sel = kind === "answer" ? answerSelectorFor(e.target) : selectorFor(controlFor(kind, e.target));
         cleanup();
+        if (!sel) return resolve({ ok: false, error: "Không tạo được bộ chọn dùng chung cho các câu trả lời. Hãy thử click vào khung bao ngoài câu trả lời của AI." });
         const data = await chrome.storage.local.get("customSelectors");
         const all = data.customSelectors || {};
         all[location.hostname] = { ...(all[location.hostname] || {}), [kind]: sel };

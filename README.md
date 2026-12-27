@@ -81,3 +81,9 @@ Máy chủ chỉ lắng nghe trên 127.0.0.1:8767. Giữ kín mã vì các trìn
 - [ ] Thảo luận tự động 2 vòng trên mock chạy hết, nhật ký ghi đủ lượt.
 - [ ] Thử 1 cặp AI thật bán tự động, kiểm tra nội dung điền đúng trước khi gửi.
 - [ ] Nếu trang thật nhận diện sai: dùng nút "Chọn..." rồi thử lại, ghi lại trang nào sai để sửa adapter.
+
+## Kiểm thử tự động
+
+`node --test tests/extension.test.mjs` (Node 18+, không cần cài thêm gói).
+
+Nếu trước đây đã dùng "Chọn vùng trả lời", hãy chọn lại: bộ chọn cũ có thể chỉ khớp đúng một tin nhắn.

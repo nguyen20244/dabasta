@@ -2,12 +2,28 @@
 // Giữ danh sách tab AI, chạy vòng thảo luận luân phiên, ghi transcript.
 const participants = new Map(); // tabId -> {site, title, url, hasInput, hasAnswer, lastSeen}
 let debate = null; // {running, stopRequested, round, totalRounds, log:[]}
+let stopWaiting = null; // đánh thức vòng lặp đang chờ khi bấm Dừng
+let restored = false;
+
+// Service worker có thể bị trình duyệt tắt: khôi phục nhật ký từ storage.session.
+const ready = (async () => {
+  try {
+    const { debate: saved } = (await chrome.storage.session?.get("debate")) || {};
+    if (saved) {
+      debate = { ...saved, running: false, stopRequested: false };
+      if (saved.running) debate.log.push({ time: new Date().toISOString(),
+        line: "Phiên trước bị gián đoạn (extension khởi động lại). Hãy bắt đầu lại nếu cần." });
+    }
+  } catch (_) { /* không có storage.session thì chạy như cũ */ }
+  restored = true;
+})();
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 chrome.tabs.onRemoved.addListener(tabId => { participants.delete(tabId); shared.delete(tabId); publishTabs(); broadcast(); });
 
 function broadcast() {
+  if (restored) chrome.storage.session?.set({ debate }).catch(() => {});
   chrome.runtime.sendMessage({ type: "STATE", state: snapshot() }).catch(() => {});
 }
 
@@ -67,6 +83,9 @@ async function relayOnce({ fromTabId, toTabId, role, autoSend, round = 1, totalR
 async function runDebate({ tabIds, roles, topic, totalRounds }) {
   debate = { running: true, stopRequested: false, round: 0, totalRounds, log: debate ? debate.log : [] };
   const seenHashes = new Set();
+  const stopped = new Promise(resolve => { stopWaiting = () => resolve({ stopped: true }); });
+  // Gọi API định kỳ để service worker không bị tắt khi đang chờ AI trả lời.
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo?.(), 20000);
   try {
     // Lượt mở đầu: gửi chủ đề cho AI đầu tiên
     log("Bắt đầu thảo luận " + totalRounds + " vòng giữa " + tabIds.length + " AI.");
@@ -82,7 +101,8 @@ async function runDebate({ tabIds, roles, topic, totalRounds }) {
         const currentTab = tabIds[currentIdx];
         const site = (participants.get(currentTab) || remote.get(currentTab) || {}).site || "AI";
         log(`Vòng ${round}/${totalRounds}: đang chờ ${site} trả lời xong...`);
-        const done = await sendToTab(currentTab, { type: "WAIT_DONE", baselineHash });
+        const done = await Promise.race([sendToTab(currentTab, { type: "WAIT_DONE", baselineHash }), stopped]);
+        if (done.stopped) { log("Bạn đã bấm dừng. Thảo luận kết thúc tại đây."); return; }
         if (!done.ok) throw new Error(done.error);
         if (seenHashes.has(done.hash)) throw new Error(site + " trả lời trùng hệt lượt trước, tool dừng để tránh vòng lặp vô hạn.");
         seenHashes.add(done.hash);
@@ -110,6 +130,8 @@ async function runDebate({ tabIds, roles, topic, totalRounds }) {
   } catch (err) {
     log("Dừng vì lỗi: " + String(err.message || err));
   } finally {
+    clearInterval(keepAlive);
+    stopWaiting = null;
     if (debate) debate.running = false;
     broadcast();
   }
@@ -117,6 +139,7 @@ async function runDebate({ tabIds, roles, topic, totalRounds }) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
+    await ready;
     try {
       if (msg.type === "REGISTER" && sender.tab) {
         participants.set(sender.tab.id, {
@@ -152,7 +175,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
       } else if (msg.type === "STOP_DEBATE") {
         if (debate) debate.stopRequested = true;
-        log("Đã nhận lệnh dừng, sẽ dừng sau lượt hiện tại.");
+        log("Đã nhận lệnh dừng.");
+        stopWaiting?.();
         sendResponse({ ok: true });
       } else if (msg.type === "CLEAR_LOG") {
         if (debate && !debate.running) debate.log = [];
@@ -203,7 +227,9 @@ function connect(code, ids) {
   };
   ws.onmessage = async event => {
     if (socket !== ws) return;
-    const m = JSON.parse(event.data);
+    let m;
+    try { m = JSON.parse(event.data); } catch (_) { return; }
+    if (!m || typeof m !== "object") return;
     if (m.peers && !m.source) {
       if (!heartbeat) {
         bridgeStatus = "Đã kết nối";
@@ -213,27 +239,42 @@ function connect(code, ids) {
       remote.clear();
       for (const [peer, tabs] of Object.entries(m.peers)) {
         if (peer === m.me) continue;
-        for (const t of tabs) {
+        if (!Array.isArray(tabs)) continue;
+        for (const t of tabs.slice(0, 20)) {
+          if (!Number.isInteger(t?.id)) continue;
           const tabId = peer + ":" + t.id;
-          remote.set(tabId, {tabId, site:t.site, title:"Trình duyệt " + peer.slice(0,4),
-            hasInput:t.hasInput, hasAnswer:t.hasAnswer});
+          remote.set(tabId, {tabId, site:String(t.site || "AI").slice(0, 40), title:"Trình duyệt " + peer.slice(0,4),
+            hasInput:!!t.hasInput, hasAnswer:!!t.hasAnswer});
         }
       }
       broadcast();
     } else if (m.reply) {
       const item = pending.get(m.reply);
-      if (item?.peer === m.source) item.finish(m.result);
+      if (item?.peer === m.source) item.finish(m.result && typeof m.result === "object"
+        ? m.result : {ok:false, error:"Phản hồi từ xa không hợp lệ."});
     } else if (m.request) {
       let result = {ok:false, error:"Tab chưa được chia sẻ hoặc đang bận."};
       if (shared.has(m.id) && !debate?.running &&
           ["EXTRACT","FILL_SEND","WAIT_DONE"].includes(m.msg?.type)) {
-        try { result = await sendToTab(m.id, m.msg); }
-        catch (e) { result = {ok:false,error:e.message}; }
+        const safe = cleanRemoteMessage(m.msg);
+        if (!safe) result = {ok:false, error:"Tin nhắn từ xa không hợp lệ hoặc quá dài."};
+        else {
+          try { result = await sendToTab(m.id, safe); }
+          catch (e) { result = {ok:false,error:e.message}; }
+        }
       }
       if (socket === ws && ws.readyState === WebSocket.OPEN)
         ws.send(JSON.stringify({to:m.source, reply:m.request, result}));
     }
   };
+}
+// Chỉ chuyển cho content script đúng các trường đã biết.
+function cleanRemoteMessage(msg) {
+  if (msg.type === "EXTRACT") return { type: "EXTRACT" };
+  if (msg.type === "WAIT_DONE")
+    return { type: "WAIT_DONE", baselineHash: String(msg.baselineHash || "").slice(0, 64) };
+  if (typeof msg.text !== "string" || !msg.text || msg.text.length > 20000) return null;
+  return { type: "FILL_SEND", text: msg.text, autoSend: msg.autoSend === true };
 }
 function sendRemote(tabId, msg) {
   if (!remote.has(tabId) || socket?.readyState !== WebSocket.OPEN)
